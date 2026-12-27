@@ -7,6 +7,7 @@ import { SyncService, SyncResult } from '../common/SyncService';
 import { ServerSelector, ProbeResult } from '../common/ServerSelector';
 import { GlassGhost, GlassPrimary } from '../styles/GlassButton';
 import { BTN_DISABLED_OPACITY } from '../styles/DesignTokens';
+import { SyncProgressHost } from '../components/SyncProgressHost';
 
 /**
  * 数据同步设置页
@@ -536,18 +537,17 @@ struct SyncSettingsPage {
       return;
     }
     this.busy = true;
-    promptAction.showToast({ message: '正在同步…', duration: 1500 });
+    // v22：进展/完成/失败统一顶部浮动条（本页 SyncProgressHost），不再叠 toast
     try {
       await this.saveConfig();
       const r: SyncResult = await this.syncService.quickSync();
       if (!this.leftPage) {
         this.statusText = r.message;
-        this.toastIfPresent(r.message, 2500);
         await this.loadAll();
       }
     } catch (e) {
       const err = e as Error;
-      this.toastIfPresent(`同步失败：${err.message}`, 2500);
+      this.syncService.reportProgress(6, 0, err.message, '同步失败');
     } finally {
       this.busy = false;
     }
@@ -833,6 +833,9 @@ struct SyncSettingsPage {
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off);
+
+      // v22 顶部同步浮动条宿主（立即同步/失败重试共用）
+      SyncProgressHost()
     }
     .width('100%')
     .height('100%')

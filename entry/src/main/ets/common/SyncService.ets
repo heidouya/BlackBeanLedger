@@ -169,13 +169,13 @@ export class SyncService {
    * 免得把用户正在看的下拉/保存进度冲掉。监听者抛错不影响同步本身。
    */
   private emitProgress(show: boolean, stage: number, percent: number,
-    pushed: number, pulled: number, detail: string): void {
+    pushed: number, pulled: number, detail: string, title: string = ''): void {
     if (!show) {
       return;
     }
     const p: SyncProgress = {
       stage: stage, percent: percent, pushed: pushed, pulled: pulled,
-      detail: detail, title: '', updatedAt: Date.now()
+      detail: detail, title: title, updatedAt: Date.now()
     };
     this.lastProgress = p;
     const listeners: ((p: SyncProgress) => void)[] = this.progressListeners.slice();
@@ -186,6 +186,16 @@ export class SyncService {
         console.error('SyncService: 进度监听者执行失败');
       }
     }
+  }
+
+  /**
+   * v22：分类增删改等直连服务端的写操作统一走顶部浮动条报进展，
+   * 与记录同步同一张卡、同一状态机（stage 语义同 SyncProgress）。
+   * 快速连续操作只更新同一张卡，不叠卡；完成/失败由宿主自动收起。
+   */
+  reportProgress(stage: number, percent: number, detail: string,
+    title: string = ''): void {
+    this.emitProgress(true, stage, percent, 0, 0, detail, title);
   }
 
   /** 逐个通知监听者；单个监听者抛错不影响同步结论与其余监听者 */

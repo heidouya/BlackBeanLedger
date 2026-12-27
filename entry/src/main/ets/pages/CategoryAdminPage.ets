@@ -1042,6 +1042,9 @@ export struct CategoryAdminContent {
       }
     }
     this.busy = true;
+    // v22：分类写操作统一顶部浮动条报进展，不再只靠 toast
+    SyncService.getInstance().reportProgress(1, 15,
+      '正在提交到服务器…', '正在同步分类');
     // 保证 done 只通知一次：成功后立即关弹窗，后台刷新失败也不能再回头改表单态
     let notified: boolean = false;
     try {
@@ -1052,6 +1055,7 @@ export struct CategoryAdminContent {
         res = await client.adminUpdateProject(targetId, name, flag);
       } else if (mode === AdminFormMode.CreateDetail) {
         if (project.length === 0) {
+          SyncService.getInstance().reportProgress(0, 0, '', '');
           this.toast('请先选择项目');
           done?.(false);
           notified = true;
@@ -1071,10 +1075,11 @@ export struct CategoryAdminContent {
            * 「项目「X」下已有明细「Y」」这类文案 —— 原样展示，不在本地改写。
            * 用弹窗而不是 2 秒 toast：这类文案带两个名字比较长，toast 容易漏看。
            */
+          SyncService.getInstance().reportProgress(0, 0, '', '');
           this.openConfirm('保存失败', msg, '知道了', (): void => {
           });
         } else {
-          this.toast(msg);
+          SyncService.getInstance().reportProgress(6, 15, msg, '分类同步失败');
         }
         done?.(false);
         notified = true;
@@ -1100,7 +1105,8 @@ export struct CategoryAdminContent {
       if (followFailed) {
         tip = `${tip}（本地记录跟随更新失败，请同步后核对）`;
       }
-      this.toast(tip);
+      SyncService.getInstance().reportProgress(4, 80,
+        '正在刷新分类与本地记录…', '正在同步分类');
       notified = true;
       done?.(true);
       // 项目改了收支类型：展开态清掉，切回原类型不残留（area5 L5）
@@ -1110,9 +1116,16 @@ export struct CategoryAdminContent {
       }
       // 后台刷新分类缓存与树，网络慢/失败都不影响弹窗已关闭
       await this.afterChange();
+      if (followed > 0 && this.config.isReady() && this.config.isAutoSync()) {
+        // 改名跟随的本地记录已标脏：立即走统一同步浮动条推送到服务端
+        await SyncService.getInstance().quickSync();
+      } else {
+        SyncService.getInstance().reportProgress(5, 100, tip, '分类已同步');
+      }
     } catch (e) {
       const err = e as Error;
-      this.toast(`请求失败：${err.message}`);
+      SyncService.getInstance().reportProgress(6, 15,
+        `请求失败：${err.message}`, '分类同步失败');
       if (!notified) {
         done?.(false);
       }
@@ -1217,28 +1230,38 @@ export struct CategoryAdminContent {
       return;
     }
     this.busy = true;
+    SyncService.getInstance().reportProgress(1, 15,
+      '正在提交到服务器…', '正在同步分类');
     try {
       const res: AdminOpResult = await client.adminDeleteProject(id, force);
       if (!res.ok) {
         if (res.needCascade && !force) {
+          SyncService.getInstance().reportProgress(0, 0, '', '');
           // 本地树过期（别处刚加了明细）时以服务端数字为准，再确认一次
           this.openDeleteConfirm('删除项目',
             `该项目下有 ${res.detailCount} 个明细，将一并删除`, '仍然删除', (): void => {
               this.doDeleteProject(id, true);
             });
         } else {
-          this.toast(res.error.length > 0 ? res.error : '删除失败');
+          SyncService.getInstance().reportProgress(6, 15,
+            res.error.length > 0 ? res.error : '删除失败', '分类同步失败');
         }
         return;
       }
       if (this.expandedId === id) {
         this.expandedId = 0;
       }
-      this.toast(res.recordsAffected > 0 ? `已删除，${res.recordsAffected} 条历史记录受影响` : '已删除');
+      SyncService.getInstance().reportProgress(4, 80,
+        '正在刷新分类与本地记录…', '正在同步分类');
       await this.afterChange();
+      SyncService.getInstance().reportProgress(5, 100,
+        res.recordsAffected > 0 ?
+          `已删除，${res.recordsAffected} 条历史记录受影响` : '已删除',
+        '分类已同步');
     } catch (e) {
       const err = e as Error;
-      this.toast(`请求失败：${err.message}`);
+      SyncService.getInstance().reportProgress(6, 15,
+        `请求失败：${err.message}`, '分类同步失败');
     } finally {
       this.busy = false;
     }
@@ -1279,24 +1302,34 @@ export struct CategoryAdminContent {
       return;
     }
     this.busy = true;
+    SyncService.getInstance().reportProgress(1, 15,
+      '正在提交到服务器…', '正在同步分类');
     try {
       const res: AdminOpResult = await client.adminDeleteDetail(id, force);
       if (!res.ok) {
         if (res.inUse > 0 && !force) {
+          SyncService.getInstance().reportProgress(0, 0, '', '');
           this.openDeleteConfirm('删除明细',
             `有 ${res.inUse} 条记账记录使用了该明细，确认后仍要删除？`, '仍然删除', (): void => {
               this.doDeleteDetail(id, true);
             });
         } else {
-          this.toast(res.error.length > 0 ? res.error : '删除失败');
+          SyncService.getInstance().reportProgress(6, 15,
+            res.error.length > 0 ? res.error : '删除失败', '分类同步失败');
         }
         return;
       }
-      this.toast(res.recordsAffected > 0 ? `已删除，${res.recordsAffected} 条记录受影响` : '已删除');
+      SyncService.getInstance().reportProgress(4, 80,
+        '正在刷新分类与本地记录…', '正在同步分类');
       await this.afterChange();
+      SyncService.getInstance().reportProgress(5, 100,
+        res.recordsAffected > 0 ?
+          `已删除，${res.recordsAffected} 条记录受影响` : '已删除',
+        '分类已同步');
     } catch (e) {
       const err = e as Error;
-      this.toast(`请求失败：${err.message}`);
+      SyncService.getInstance().reportProgress(6, 15,
+        `请求失败：${err.message}`, '分类同步失败');
     } finally {
       this.busy = false;
     }

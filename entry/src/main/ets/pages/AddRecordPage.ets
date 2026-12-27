@@ -12,6 +12,7 @@ import { CategoryStore } from '../common/CategoryStore';
 import { SyncService } from '../common/SyncService';
 import { SyncConfig } from '../common/SyncConfig';
 import { GlassGhost, GlassIcon, GlassPrimary } from '../styles/GlassButton';
+import { SyncProgressHost } from '../components/SyncProgressHost';
 
 /** 编辑模式路由参数 */
 class EditRecordParams {
@@ -1247,11 +1248,15 @@ struct AddRecordPage {
         onCancel: () => { this.finishAndBack(); },
         onSaved: () => {
           // 编辑保存后退回详情页（详情页 onPageShow 会按 id 重读最新值）。
+          // 同步浮动条由详情页/首页宿主接续显示（进度快照补显）。
           // 以前 replaceUrl 到 Index 只替换栈顶，返回时还会撞上编辑前的过期详情页，
           // 再从那里编辑会以旧快照覆盖新修改；还会叠出第二个 Index。
           this.finishAndBack();
         }
       })
+
+      // v22 顶部同步浮动条宿主（独立记账页保存后同步）
+      SyncProgressHost()
     }
     .width('100%')
     .height('100%')

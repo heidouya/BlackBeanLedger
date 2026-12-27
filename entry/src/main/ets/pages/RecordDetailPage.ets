@@ -9,6 +9,7 @@ import { GlassDanger, GlassGhost, GlassIcon } from '../styles/GlassButton';
 import { SyncConfig } from '../common/SyncConfig';
 import { SyncService } from '../common/SyncService';
 import { BTN_DISABLED_OPACITY } from '../styles/DesignTokens';
+import { SyncProgressHost } from '../components/SyncProgressHost';
 
 /** 详情页路由参数 */
 class DetailParams {
@@ -234,7 +235,12 @@ struct RecordDetailPage {
       if (this.leftPage) {
         return;
       }
-      promptAction.showToast({ message: '删除成功', duration: 2000 });
+      // v22：会触发远端同步时只由顶部浮动条报进展（回首页接续显示），
+      // 未配置/自动同步关时才用 toast 报本地删除结果，不重复。
+      const cfg: SyncConfig = SyncConfig.getInstance();
+      if (!cfg.isReady() || !cfg.isAutoSync()) {
+        promptAction.showToast({ message: '删除成功', duration: 2000 });
+      }
       this.finishAndBack();
     } catch (err) {
       const e = err as Error;
@@ -399,6 +405,9 @@ struct RecordDetailPage {
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 24 });
+
+      // v22 顶部同步浮动条宿主（删除后同步/失败重试）
+      SyncProgressHost()
     }
     .width('100%')
     .layoutWeight(1);

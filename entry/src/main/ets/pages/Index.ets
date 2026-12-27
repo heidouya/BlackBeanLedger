@@ -173,6 +173,8 @@ struct Index {
    */
   @State pullPhase: number = 0;
   @State pullCountdownSec: number = 2;
+  /** v22 下拉深度比例 0~1（浮动胶囊进度轨用，随手指实时更新） */
+  @State pullDepthRatio: number = 0;
   private pullHoldStart: number = 0;
   private pullCountdownTimer: number = -1;
   private pullSyncArmed: boolean = false;
@@ -1113,6 +1115,7 @@ struct Index {
     this.isPulling = false;
     this.pullPhase = 0;
     this.pullCountdownSec = 2;
+    this.pullDepthRatio = 0;
   }
 
   /**
@@ -1305,7 +1308,7 @@ struct Index {
         detail: `${err.message}，本地数据已保存，稍后将自动重试`,
         title: '', updatedAt: Date.now()
       });
-      promptAction.showToast({ message: `同步失败：${err.message}`, duration: 2500 });
+      // 失败只由顶部浮动条呈现（含重试），不再叠 toast 重复报同一件事
       // 同步失败不再重复 loadData：列表保留旧数据即可，成功路径已在 try 里刷过本地数据
     } finally {
       // 复位手势追踪（含武装标记），避免下次轻拉误判为深拉
@@ -1528,6 +1531,118 @@ struct Index {
     this.addDialogController.open();
   }
 
+
+  /**
+   * v22 下拉提示胶囊卡：浅拉=渐变圆点+引导文案+深度进度轨；
+   * 深拉倒计时=大号秒数徽标+「保持下拉」+倒计时进度轨；
+   * 武装=橙绿强调「松手同步」满格轨。与 SyncProgressCard 同族：
+   * 实底 card_background、细边框、圆角 20、强阴影、紫蓝渐变。
+   */
+  @Builder
+  buildPullHint() {
+    Column() {
+      Row() {
+        Stack({ alignContent: Alignment.Center }) {
+          Row()
+            .width(34)
+            .height(34)
+            .borderRadius(17)
+            .backgroundColor(this.pullPhase === 3 ?
+              $r('app.color.category_bg_income') : $r('app.color.accent_violet_soft'));
+          if (this.pullPhase >= 2) {
+            Text(`${this.pullCountdownSec}`)
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.pullPhase === 3 ?
+                $r('app.color.income_green') : $r('app.color.accent_violet'));
+          } else {
+            Row()
+              .width(22)
+              .height(22)
+              .borderRadius(11)
+              .linearGradient({
+                direction: GradientDirection.RightBottom,
+                colors: [[$r('app.color.accent_violet'), 0],
+                  [$r('app.color.accent_blue'), 1]]
+              });
+            Row().width(2).height(8).borderRadius(1)
+              .backgroundColor($r('app.color.text_on_dark'))
+              .offset({ y: -2 });
+            Row().width(7).height(2).borderRadius(1)
+              .backgroundColor($r('app.color.text_on_dark'))
+              .rotate({ angle: 45 }).offset({ x: -2.4, y: 2 });
+            Row().width(7).height(2).borderRadius(1)
+              .backgroundColor($r('app.color.text_on_dark'))
+              .rotate({ angle: -45 }).offset({ x: 2.4, y: 2 });
+          }
+        }
+        .width(38)
+        .height(38)
+
+        Column() {
+          Text(this.pullPhase === 3 ? '松手同步服务端' :
+            (this.pullPhase === 2 ? '保持下拉，正在武装同步' : '下拉同步服务端'))
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1);
+          Text(this.pullPhase === 3 ? '松开手指立即与服务端同步' :
+            (this.pullPhase === 2 ? `${this.pullCountdownSec} 秒后松手即可同步，推回可取消` :
+              '继续下拉并保持 2 秒，松手同步'))
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines(1)
+            .margin({ top: 2 });
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        .margin({ left: 10 })
+
+        if (this.pullPhase === 3) {
+          Text('松手')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.income_green'))
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .backgroundColor($r('app.color.category_bg_income'))
+            .borderRadius(10);
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Stack({ alignContent: Alignment.Start }) {
+        Row()
+          .width('100%')
+          .height(6)
+          .borderRadius(3)
+          .backgroundColor($r('app.color.progress_track'));
+        Row()
+          .width(`${Math.round((this.pullPhase === 3 ? 1 :
+            (this.pullPhase === 2 ? (2 - this.pullCountdownSec) / 2 :
+              this.pullDepthRatio)) * 100)}%`)
+          .height(6)
+          .borderRadius(3)
+          .linearGradient({
+            direction: GradientDirection.RightBottom,
+            colors: this.pullPhase === 3 ?
+              [[$r('app.color.income_green'), 0], [$r('app.color.accent_blue'), 1]] :
+              [[$r('app.color.accent_violet'), 0], [$r('app.color.accent_blue'), 0.65],
+                [$r('app.color.accent_orange'), 1]]
+          })
+          .animation({ duration: 240, curve: Curve.EaseOut });
+      }
+      .width('100%')
+      .margin({ top: 12 })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 13, bottom: 11 })
+    .backgroundColor($r('app.color.card_background'))
+    .border({ width: 1, color: $r('app.color.border_soft') })
+    .borderRadius(20)
+    .shadow({ radius: 28, color: $r('app.color.shadow_color'), offsetY: 12 })
+  }
+
   build() {
     // 悬浮胶囊导航叠加在 Tabs 之上：隐藏系统平铺 TabBar，用自定义药丸导航切换
     Stack({ alignContent: Alignment.Bottom }) {
@@ -1542,22 +1657,8 @@ struct Index {
             }
             this.buildControlRow();
 
-            // v17 下拉动态提示：浅拉引导 → 深拉倒计时 2/1 → 0 松手刷新（武装态橙色强调）
-            if (this.isPulling && this.pullEligible && !this.isRefreshing && this.pullPhase > 0) {
-              Row() {
-                Text(this.pullPhase === 3 ? '0 · 松手刷新（同步服务端）' :
-                  (this.pullPhase === 2 ? `保持下拉 · ${this.pullCountdownSec}` :
-                    '继续下拉并保持，可同步服务端数据'))
-                  .fontSize(this.pullPhase >= 2 ? 13 : 11)
-                  .fontWeight(this.pullPhase >= 2 ? FontWeight.Medium : FontWeight.Normal)
-                  .fontColor(this.pullPhase === 3 ? $r('app.color.accent_orange') :
-                    $r('app.color.text_secondary'))
-                  .textAlign(TextAlign.Center);
-              }
-              .width('100%')
-              .justifyContent(FlexAlign.Center)
-              .padding({ bottom: 4 });
-            }
+            // v22 下拉提示改顶部浮动胶囊卡（见 Tab0 Stack 末尾 buildPullHint），
+            // 不再占列表布局、出现/消失不引起内容跳动。
 
             // 搜索栏（开启搜索时出现）+ 小计条/匹配条数（仅搜索态）
             if (this.searchMode) {
@@ -1716,6 +1817,8 @@ struct Index {
                 }
                 this.pullLastMoveTime = Date.now();
                 const delta: number = touchY - this.pullStartY;
+                this.pullDepthRatio =
+                  Math.max(0, Math.min(1, delta / PULL_DEEP_DISTANCE));
                 if (delta > this.pullMaxDelta) {
                   this.pullMaxDelta = delta;
                 }
@@ -1774,6 +1877,17 @@ struct Index {
           .width('100%')
           .height('100%')
 
+          // v22 下拉倒计时浮动胶囊：与同步进度卡同族（实底/圆角/阴影/渐变），
+          // 浮在顶部不占布局；同步卡出现时让位（同一位置不叠卡）。
+          if (this.isPulling && this.pullEligible && !this.isRefreshing &&
+            this.pullPhase > 0 && this.syncStage === 0) {
+            Column() {
+              this.buildPullHint()
+            }
+            .width('100%')
+            .padding({ left: 30, right: 30 })
+            .position({ x: 0, y: 10 })
+          }
         }
         .width('100%')
         .height('100%')

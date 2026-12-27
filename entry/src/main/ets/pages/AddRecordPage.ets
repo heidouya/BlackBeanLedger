@@ -51,7 +51,7 @@ export struct AddRecordContent {
   @Prop @Watch('onCancelRequestChange') cancelRequest: number = 0;
   @State note: string = '';
   @State selectedDate: Date = new Date();
-  @State displayDate: string = '今天';
+  @State displayDate: string = DateUtil.formatDateTimeShort(new Date());
   /** 常用分类（当前类型下用得最多的 5 个，由已有记录统计得出） */
   @State frequentCategories: string[] = [];
   /** 防重复提交：保存进行中时再次点保存直接忽略 */

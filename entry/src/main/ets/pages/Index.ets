@@ -2806,8 +2806,9 @@ struct Index {
       dSet.add(this.filterDay);
     }
     this.dayKeys = [''].concat(Array.from(dSet).sort().reverse());
-    this.dayLabels = this.dayKeys.map((d: string): string => d.length === 0 ? '全部日' :
-      `${parseInt(d)}日 ${DateUtil.weekdayOfDatePart(`${this.filterYear}-${this.filterMonth}-${d}`)}`);
+    // 筛选行日格最窄（年/月/日/收支/重置同行），加星期必截断，保持「27日」；
+    // 星期在下方分组头与统计日下拉已带
+    this.dayLabels = this.dayKeys.map((d: string): string => d.length === 0 ? '全部日' : `${parseInt(d)}日`);
   }
 
   /** 由年/月/日三级选择合成过滤前缀 */

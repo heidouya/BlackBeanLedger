@@ -1029,7 +1029,7 @@ export struct StatsContent {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .onAreaChange((oldArea: Area, newArea: Area) => {
-        this.statsViewportTop = newArea.globalPosition.y;
+        this.statsViewportTop = newArea.globalPosition.y as number;
       });
     }
     .width('100%')
@@ -1668,7 +1668,7 @@ export struct StatsContent {
       .padding({ left: 16, right: 12, top: 12, bottom: 12 })
       .alignItems(VerticalAlign.Center)
       .onAreaChange((oldArea: Area, newArea: Area) => {
-        this.rankHeaderGlobalY.set(stat.name, newArea.globalPosition.y);
+        this.rankHeaderGlobalY.set(stat.name, newArea.globalPosition.y as number);
       });
 
       if (this.expandedCategory === stat.name) {

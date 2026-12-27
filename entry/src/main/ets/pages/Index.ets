@@ -73,6 +73,9 @@ class RecordDayMonth {
   monthLabel: string = '';
   days: RecordDayItem[] = [];
   totalCount: number = 0;
+  /** v22 月度汇总（元，按分累加后换算，与 hero 月统计同一自然月全量口径） */
+  income: number = 0;
+  expense: number = 0;
 }
 
 /** LazyForEach 数据源 */
@@ -1345,6 +1348,8 @@ struct Index {
     this.dateDialogController = new CustomDialogController({
       builder: DatePickDialog({
         months: this.buildRecordDays(),
+        initialYear: this.statYear,
+        initialMonth: this.statMonth,
         selectedDate: this.selectedDate,
         hideAmount: this.hideAmount,
         onPick: (key: string) => {
@@ -1410,6 +1415,13 @@ struct Index {
       }
       month.days.push(item);
       month.totalCount += item.count;
+      month.income += item.income;
+      month.expense += item.expense;
+    }
+    // 月汇总按分抹零，避免浮点累加尾差（与 getMonthStats 同一处理）
+    for (const m of months) {
+      m.income = Math.round(m.income * 100) / 100;
+      m.expense = Math.round(m.expense * 100) / 100;
     }
     return months;
   }
@@ -2794,7 +2806,8 @@ struct Index {
       dSet.add(this.filterDay);
     }
     this.dayKeys = [''].concat(Array.from(dSet).sort().reverse());
-    this.dayLabels = this.dayKeys.map((d: string): string => d.length === 0 ? '全部日' : `${parseInt(d)}日`);
+    this.dayLabels = this.dayKeys.map((d: string): string => d.length === 0 ? '全部日' :
+      `${parseInt(d)}日 ${DateUtil.weekdayOfDatePart(`${this.filterYear}-${this.filterMonth}-${d}`)}`);
   }
 
   /** 由年/月/日三级选择合成过滤前缀 */
@@ -2885,7 +2898,7 @@ struct Index {
     } else if (this.filterDatePrefix.length === 7) {
       parts.push(`${this.filterDatePrefix.substring(0, 4)}年${parseInt(this.filterDatePrefix.substring(5, 7))}月`);
     } else if (this.filterDatePrefix.length === 10) {
-      parts.push(`${this.filterDatePrefix.substring(0, 4)}年${parseInt(this.filterDatePrefix.substring(5, 7))}月${parseInt(this.filterDatePrefix.substring(8, 10))}日`);
+      parts.push(`${this.filterDatePrefix.substring(0, 4)}年${parseInt(this.filterDatePrefix.substring(5, 7))}月${parseInt(this.filterDatePrefix.substring(8, 10))}日 ${DateUtil.weekdayOfDatePart(this.filterDatePrefix)}`);
     }
     parts.push(categoryLabel(this.filterCategory));
     // v19：明细下钻时提示条带明细名（filterDetails 恰为该分类下一项时）
@@ -3317,20 +3330,26 @@ struct AddRecordDialog {
 }
 
 /**
- * 日期跳转弹窗（v18 重设计：年月快速导航）
+ * 日期跳转弹窗（v22 重设计：年度月消费 + 日历表格）
  *
- * 单屏两级：顶部年份步进（‹ › 只在有记账的年份间跳）+ 12 月网格
- * （有记账的月份可点并显示条数，无记账的月份灰显不可点），
- * 下方只列所选月份内有记账的日子（日期 + 条数 + 当天收支小计），
- * 点某天定位到该分组。任意年月 ≤3 次点按可达，不再长列表翻找。
- * 默认打开在锚点所在月，无锚点时当前月（当月无记账则最近的有记账月）。
- * 底部「回到今天」恢复初始状态，不弹锚点提示。
- * 列表 key 带条数与金额签名，数据变化时强制重建（v14 教训）。
+ * 两级视图：
+ * 1) 年度视图：年份步进（‹ › 只在有记账的年份间跳）+ 全年汇总条 +
+ *    12 月网格，每格显示当月支出（主）/收入/结余，点击进入该月日历；
+ *    无记账月份灰显但可点开看空日历。
+ * 2) 日历视图：周一~周日表头 + 日期格（日号 + 当天支出红字/收入绿字，
+ *    大额缩写防撑爆；空白日留空；今天橙圈、锚点日高亮、周末日号弱化），
+ *    点有记账的日子定位到明细分组，点空白日提示无记录不关闭。
+ * 默认打开在控制行展示年（initialYear）的年度视图；
+ * 底部「回到今天」恢复初始状态。金额口径为自然月/日全量（不受筛选影响，
+ * 按分整数累加），隐藏金额时只显示条数/圆点。
+ * 每次打开由 Index 重建控制器传最新快照，数据变更后重开即刷新。
  */
 @CustomDialog
 struct DatePickDialog {
   controller: CustomDialogController;
   months: RecordDayMonth[] = [];
+  initialYear: number = 0;
+  initialMonth: number = 0;
   selectedDate: string = '';
   hideAmount: boolean = true;
   onPick?: (key: string) => void;
@@ -3341,6 +3360,8 @@ struct DatePickDialog {
   private actionDone: boolean = false;
   @State curYear: number = 0;
   @State curMonth: number = 0;
+  /** 0=年度月消费，1=当月日历 */
+  @State viewMode: number = 0;
 
   private claimAction(): boolean {
     if (this.actionDone) {
@@ -3351,20 +3372,26 @@ struct DatePickDialog {
   }
 
   aboutToAppear(): void {
-    // 默认定位：锚点月（仍有记账）> 当前月（有记账）> 最近的有记账月；
-    // 锚点月已被同步删空时不能停在无记录的月份，走后面的兜底
-    let target: string = '';
-    if (this.selectedDate.length >= 7 &&
-      this.findMonth(this.selectedDate.substring(0, 7)) !== undefined) {
-      target = this.selectedDate.substring(0, 7);
-    } else {
-      const now = DateUtil.getCurrentYearMonth();
-      const nowKey: string = `${now.year}-${now.month < 10 ? '0' : ''}${now.month}`;
-      target = this.findMonth(nowKey) !== undefined ? nowKey :
-        (this.months.length > 0 ? this.months[0].monthKey : nowKey);
+    // 默认年度：控制行展示年（有记账）> 锚点年 > 当前年 > 最近有记账年；
+    // 展示月仅作年度网格高亮参考，不直接进日历（先看全年每月消费）
+    const years: number[] = this.recordYears();
+    let year: number = this.initialYear;
+    if (years.indexOf(year) < 0) {
+      const anchorYear: number = this.selectedDate.length >= 4 ?
+        parseInt(this.selectedDate.substring(0, 4)) : 0;
+      const nowYear: number = DateUtil.getCurrentYearMonth().year;
+      if (years.indexOf(anchorYear) >= 0) {
+        year = anchorYear;
+      } else if (years.indexOf(nowYear) >= 0) {
+        year = nowYear;
+      } else {
+        year = years.length > 0 ? years[0] : nowYear;
+      }
     }
-    this.curYear = parseInt(target.substring(0, 4));
-    this.curMonth = parseInt(target.substring(5, 7));
+    this.curYear = year;
+    this.curMonth = this.initialMonth >= 1 && this.initialMonth <= 12 ?
+      this.initialMonth : 1;
+    this.viewMode = 0;
   }
 
   private findMonth(monthKey: string): RecordDayMonth | undefined {
@@ -3392,7 +3419,7 @@ struct DatePickDialog {
     return years;
   }
 
-  /** 年份步进：跳到上/下一个有记账的年份，并选中该年最近的有记账月 */
+  /** 年份步进：跳到上/下一个有记账的年份（停留在年度视图看该年每月消费） */
   private stepYear(dir: number): void {
     const years: number[] = this.recordYears();
     let target: number = 0;
@@ -3404,22 +3431,8 @@ struct DatePickDialog {
         target = y;
       }
     }
-    if (target === 0) {
-      return;
-    }
-    this.curYear = target;
-    // 选中目标年里最近（最大）的有记账月
-    let best: number = 0;
-    for (const m of this.months) {
-      if (parseInt(m.monthKey.substring(0, 4)) === target) {
-        const mm: number = parseInt(m.monthKey.substring(5, 7));
-        if (mm > best) {
-          best = mm;
-        }
-      }
-    }
-    if (best > 0) {
-      this.curMonth = best;
+    if (target !== 0) {
+      this.curYear = target;
     }
   }
 
@@ -3435,49 +3448,403 @@ struct DatePickDialog {
     return false;
   }
 
-  /** 当天小计文案：支出/收入有一项为 0 时只显示另一项；隐藏金额时只显示条数 */
-  private daySummary(item: RecordDayItem): string {
+  /** 金额缩写：日历格/月格防撑爆（≥1万用万，≥1000取整，其余去尾零） */
+  private amountShort(v: number): string {
+    const abs: number = Math.abs(v);
+    if (abs >= 10000) {
+      const w: string = (v / 10000).toFixed(1);
+      return (w.endsWith('.0') ? w.substring(0, w.length - 2) : w) + '万';
+    }
+    if (abs >= 1000) {
+      return `${Math.round(v)}`;
+    }
+    if (abs >= 100) {
+      return `${Math.round(v)}`;
+    }
+    const t: string = v.toFixed(1);
+    return t.endsWith('.0') ? t.substring(0, t.length - 2) : t;
+  }
+
+  /** 当年汇总（支出/收入/结余，元） */
+  private yearIncome(): number {
+    let sum: number = 0;
+    for (const m of this.months) {
+      if (parseInt(m.monthKey.substring(0, 4)) === this.curYear) {
+        sum += m.income;
+      }
+    }
+    return Math.round(sum * 100) / 100;
+  }
+
+  private yearExpense(): number {
+    let sum: number = 0;
+    for (const m of this.months) {
+      if (parseInt(m.monthKey.substring(0, 4)) === this.curYear) {
+        sum += m.expense;
+      }
+    }
+    return Math.round(sum * 100) / 100;
+  }
+
+  private summaryText(income: number, expense: number): string {
     if (this.hideAmount) {
-      return `${item.count} 条`;
+      return '金额已隐藏';
     }
-    const parts: string[] = [`${item.count} 条`];
-    if (item.expense > 0) {
-      parts.push(`支出 ¥${item.expense.toFixed(2)}`);
-    }
-    if (item.income > 0) {
-      parts.push(`收入 ¥${item.income.toFixed(2)}`);
-    }
-    return parts.join(' · ');
+    const balance: number = Math.round((income - expense) * 100) / 100;
+    return `支出 ¥${expense.toFixed(2)} · 收入 ¥${income.toFixed(2)} · 结余 ¥${balance.toFixed(2)}`;
   }
 
   @Builder
   monthCell(month: number) {
-    // 有记账的月份可点（显示条数），无记账的月份灰显不可点
+    // 每月消费格：支出为主数字，收入/结余小字；无记账灰显可点开空日历
     Column() {
       Text(`${month}月`)
         .fontSize(15)
         .fontWeight(month === this.curMonth ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined ?
-          $r('app.color.text_secondary') :
-          (month === this.curMonth ? $r('app.color.accent_orange') :
-            $r('app.color.text_primary')));
-      Text(this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined ? '—' :
-        `${this.findMonth(this.monthKeyOf(this.curYear, month))!.totalCount} 条`)
-        .fontSize(11)
-        .fontColor($r('app.color.text_secondary'));
+        .fontColor(month === this.curMonth ? $r('app.color.accent_orange') :
+          $r('app.color.text_primary'))
+        .maxLines(1);
+      if (this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined) {
+        Text('无记录')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .margin({ top: 4 });
+      } else if (this.hideAmount) {
+        Text(`${this.findMonth(this.monthKeyOf(this.curYear, month))!.totalCount} 条`)
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+          .margin({ top: 4 })
+          .maxLines(1);
+      } else {
+        Text(`支 ${this.amountShort(this.findMonth(this.monthKeyOf(this.curYear, month))!.expense)}`)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.expense_red'))
+          .margin({ top: 3 })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(`收 ${this.amountShort(this.findMonth(this.monthKeyOf(this.curYear, month))!.income)} · 余 ${this.amountShort(this.findMonth(this.monthKeyOf(this.curYear, month))!.income - this.findMonth(this.monthKeyOf(this.curYear, month))!.expense)}`)
+          .fontSize(10)
+          .fontColor($r('app.color.text_secondary'))
+          .margin({ top: 2 })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis });
+      }
     }
     .layoutWeight(1)
-    .height(52)
+    .height(72)
     .justifyContent(FlexAlign.Center)
     .borderRadius(12)
     .backgroundColor(month === this.curMonth ? $r('app.color.surface_secondary') :
       Color.Transparent)
-    .opacity(this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined ? 0.35 : 1)
+    .opacity(this.findMonth(this.monthKeyOf(this.curYear, month)) === undefined ? 0.4 : 1)
     .onClick(() => {
-      if (this.findMonth(this.monthKeyOf(this.curYear, month)) !== undefined) {
-        this.curMonth = month;
-      }
+      this.curMonth = month;
+      this.viewMode = 1;
     });
+  }
+
+  /** 当月某日的聚合（无记账返回 undefined） */
+  private findDay(day: number): RecordDayItem | undefined {
+    const month: RecordDayMonth | undefined =
+      this.findMonth(this.monthKeyOf(this.curYear, this.curMonth));
+    if (month === undefined) {
+      return undefined;
+    }
+    const key: string = `${this.monthKeyOf(this.curYear, this.curMonth)}-${day < 10 ? '0' : ''}${day}`;
+    for (const d of month.days) {
+      if (d.datePart === key) {
+        return d;
+      }
+    }
+    return undefined;
+  }
+
+  /** 日历格：day=0 为月初空白占位；有记账可点跳转，空白日点按提示 */
+  @Builder
+  dayCell(day: number) {
+    Column() {
+      if (day > 0) {
+        Text(`${day}`)
+          .fontSize(14)
+          .fontWeight(this.isTodayCell(day) || this.isAnchorCell(day) ?
+            FontWeight.Bold : FontWeight.Medium)
+          .fontColor(this.isAnchorCell(day) ? $r('app.color.accent_orange') :
+            (this.isWeekendCell(day) ? $r('app.color.text_secondary') :
+              $r('app.color.text_primary')))
+          .maxLines(1);
+        if (this.findDay(day) !== undefined) {
+          if (this.hideAmount) {
+            Text(`${this.findDay(day)!.count}条`)
+              .fontSize(9)
+              .fontColor($r('app.color.text_secondary'))
+              .margin({ top: 2 })
+              .maxLines(1);
+          } else {
+            if (this.findDay(day)!.expense > 0) {
+              Text(`-${this.amountShort(this.findDay(day)!.expense)}`)
+                .fontSize(10)
+                .fontColor($r('app.color.expense_red'))
+                .margin({ top: 2 })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis });
+            }
+            if (this.findDay(day)!.income > 0) {
+              Text(`+${this.amountShort(this.findDay(day)!.income)}`)
+                .fontSize(9)
+                .fontColor($r('app.color.income_green'))
+                .margin({ top: 1 })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis });
+            }
+          }
+        }
+      }
+    }
+    .layoutWeight(1)
+    .height(54)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(10)
+    .backgroundColor(day > 0 && this.isAnchorCell(day) ?
+      $r('app.color.surface_secondary') : Color.Transparent)
+    .border({
+      width: day > 0 && this.isTodayCell(day) ? 1.5 : 0,
+      color: $r('app.color.accent_orange')
+    })
+    .onClick(() => {
+      if (day <= 0) {
+        return;
+      }
+      const item: RecordDayItem | undefined = this.findDay(day);
+      if (item === undefined) {
+        promptAction.showToast({
+          message: `${this.curYear}年${this.curMonth}月${day}日 ${DateUtil.weekdayOfDatePart(this.monthKeyOf(this.curYear, this.curMonth) + '-' + (day < 10 ? '0' : '') + day)} 没有记账记录`,
+          duration: 1500
+        });
+        return;
+      }
+      if (!this.claimAction()) {
+        return;
+      }
+      this.onClosed?.();
+      this.onPick?.(item.datePart);
+      this.controller.close();
+    });
+  }
+
+  private isTodayCell(day: number): boolean {
+    const now: Date = new Date();
+    return this.curYear === now.getFullYear() &&
+      this.curMonth === now.getMonth() + 1 && day === now.getDate();
+  }
+
+  private isAnchorCell(day: number): boolean {
+    const key: string = `${this.monthKeyOf(this.curYear, this.curMonth)}-${day < 10 ? '0' : ''}${day}`;
+    return key === this.selectedDate;
+  }
+
+  private isWeekendCell(day: number): boolean {
+    const wd: number = new Date(this.curYear, this.curMonth - 1, day).getDay();
+    return wd === 0 || wd === 6;
+  }
+
+  /** 日历周行数与每行 7 格的日号（0=占位），周一为一周之首 */
+  private calendarRows(): number[][] {
+    const firstWeekday: number = new Date(this.curYear, this.curMonth - 1, 1).getDay();
+    const leading: number = (firstWeekday + 6) % 7;
+    const daysInMonth: number = new Date(this.curYear, this.curMonth, 0).getDate();
+    const rows: number[][] = [];
+    let row: number[] = [];
+    for (let i: number = 0; i < leading; i++) {
+      row.push(0);
+    }
+    for (let d: number = 1; d <= daysInMonth; d++) {
+      row.push(d);
+      if (row.length === 7) {
+        rows.push(row);
+        row = [];
+      }
+    }
+    if (row.length > 0) {
+      while (row.length < 7) {
+        row.push(0);
+      }
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  @Builder
+  yearView() {
+    Column() {
+      // 年份步进：‹ › 只在有记账的年份间跳
+      Row() {
+        Text('‹')
+          .fontSize(22)
+          .fontColor($r('app.color.text_primary'))
+          .width(48)
+          .height(44)
+          .textAlign(TextAlign.Center)
+          .opacity(this.canStep(-1) ? 1 : 0.25)
+          .onClick(() => {
+            this.stepYear(-1);
+          });
+        Text(`${this.curYear}年`)
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.Center);
+        Text('›')
+          .fontSize(22)
+          .fontColor($r('app.color.text_primary'))
+          .width(48)
+          .height(44)
+          .textAlign(TextAlign.Center)
+          .opacity(this.canStep(1) ? 1 : 0.25)
+          .onClick(() => {
+            this.stepYear(1);
+          });
+      }
+      .width('100%')
+      .padding({ left: 8, right: 8 })
+      .alignItems(VerticalAlign.Center);
+
+      Text(this.summaryText(this.yearIncome(), this.yearExpense()))
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .padding({ left: 16, right: 16, bottom: 6 });
+
+      // 12 月消费网格：点某月进入该月日历
+      Column() {
+        Row() {
+          this.monthCell(1);
+          this.monthCell(2);
+          this.monthCell(3);
+          this.monthCell(4);
+        }
+        .width('100%');
+        Row() {
+          this.monthCell(5);
+          this.monthCell(6);
+          this.monthCell(7);
+          this.monthCell(8);
+        }
+        .width('100%');
+        Row() {
+          this.monthCell(9);
+          this.monthCell(10);
+          this.monthCell(11);
+          this.monthCell(12);
+        }
+        .width('100%');
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 8 });
+    }
+    .width('100%')
+  }
+
+  @Builder
+  calendarView() {
+    Column() {
+      // 返回年度 + 当月标题 + 上下月步进（只在同年内，跨年回年度视图换年）
+      Row() {
+        Text('‹ 全年')
+          .fontSize(14)
+          .fontColor($r('app.color.accent_orange'))
+          .width(64)
+          .height(44)
+          .textAlign(TextAlign.Start)
+          .padding({ top: 12 })
+          .onClick(() => {
+            this.viewMode = 0;
+          });
+        Text(`${this.curYear}年${this.curMonth}月`)
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.Center);
+        Text('‹')
+          .fontSize(20)
+          .fontColor($r('app.color.text_primary'))
+          .width(36)
+          .height(44)
+          .textAlign(TextAlign.Center)
+          .opacity(this.curMonth > 1 ? 1 : 0.25)
+          .onClick(() => {
+            if (this.curMonth > 1) {
+              this.curMonth--;
+            }
+          });
+        Text('›')
+          .fontSize(20)
+          .fontColor($r('app.color.text_primary'))
+          .width(36)
+          .height(44)
+          .textAlign(TextAlign.Center)
+          .opacity(this.curMonth < 12 ? 1 : 0.25)
+          .onClick(() => {
+            if (this.curMonth < 12) {
+              this.curMonth++;
+            }
+          });
+      }
+      .width('100%')
+      .padding({ left: 12, right: 8 })
+      .alignItems(VerticalAlign.Center);
+
+      Text(this.findMonth(this.monthKeyOf(this.curYear, this.curMonth)) === undefined ?
+        '本月暂无记账记录' :
+        this.summaryText(
+          this.findMonth(this.monthKeyOf(this.curYear, this.curMonth))!.income,
+          this.findMonth(this.monthKeyOf(this.curYear, this.curMonth))!.expense))
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .padding({ left: 16, right: 16, bottom: 6 });
+
+      // 周一~周日表头
+      Row() {
+        ForEach(['一', '二', '三', '四', '五', '六', '日'], (label: string) => {
+          Text(label)
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center);
+        }, (label: string): string => label);
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 4 });
+
+      // 日历表格：key 带年月与当月签名，切月/数据变化必重建
+      Column() {
+        ForEach(this.calendarRows(), (row: number[], rowIndex: number) => {
+          Row() {
+            ForEach(row, (day: number) => {
+              this.dayCell(day);
+            }, (day: number): string =>
+              `${this.curYear}-${this.curMonth}-${day}-` +
+              (this.findDay(day) === undefined ? '0' :
+                `${this.findDay(day)!.count}#${this.findDay(day)!.income}#${this.findDay(day)!.expense}`) +
+              (this.isAnchorCell(day) ? '#a' : ''));
+          }
+          .width('100%');
+        }, (row: number[], rowIndex: number): string =>
+          `${this.curYear}-${this.curMonth}-w${rowIndex}`);
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 8 });
+    }
+    .width('100%')
   }
 
   build() {
@@ -3496,7 +3863,7 @@ struct DatePickDialog {
             this.onClosed?.();
             this.controller.close();
           });
-        Text('跳转日期')
+        Text(this.viewMode === 0 ? '每月消费' : '日历')
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
@@ -3515,117 +3882,10 @@ struct DatePickDialog {
           .width('100%')
           .textAlign(TextAlign.Center)
           .padding({ top: 32, bottom: 32 });
+      } else if (this.viewMode === 0) {
+        this.yearView();
       } else {
-        // 年份步进：‹ › 只在有记账的年份间跳
-        Row() {
-          Text('‹')
-            .fontSize(22)
-            .fontColor($r('app.color.text_primary'))
-            .width(48)
-            .height(44)
-            .textAlign(TextAlign.Center)
-            .opacity(this.canStep(-1) ? 1 : 0.25)
-            .onClick(() => {
-              this.stepYear(-1);
-            });
-          Text(`${this.curYear}年`)
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-            .layoutWeight(1)
-            .textAlign(TextAlign.Center);
-          Text('›')
-            .fontSize(22)
-            .fontColor($r('app.color.text_primary'))
-            .width(48)
-            .height(44)
-            .textAlign(TextAlign.Center)
-            .opacity(this.canStep(1) ? 1 : 0.25)
-            .onClick(() => {
-              this.stepYear(1);
-            });
-        }
-        .width('100%')
-        .padding({ left: 8, right: 8 })
-        .alignItems(VerticalAlign.Center);
-
-        // 12 月网格：有记账可点带条数，无记账灰显
-        Column() {
-          Row() {
-            this.monthCell(1);
-            this.monthCell(2);
-            this.monthCell(3);
-            this.monthCell(4);
-          }
-          .width('100%');
-          Row() {
-            this.monthCell(5);
-            this.monthCell(6);
-            this.monthCell(7);
-            this.monthCell(8);
-          }
-          .width('100%');
-          Row() {
-            this.monthCell(9);
-            this.monthCell(10);
-            this.monthCell(11);
-            this.monthCell(12);
-          }
-          .width('100%');
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, bottom: 4 });
-
-        Text('仅显示有记账的日子')
-          .fontSize(12)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 4 });
-
-        // 所选月份的有记账日（最多 31 行，短滚动）
-        Scroll() {
-          Column() {
-            ForEach(this.findMonth(this.monthKeyOf(this.curYear, this.curMonth))?.days ?? [],
-              (item: RecordDayItem) => {
-                Row() {
-                  Text(DateUtil.formatDateDisplay(item.datePart))
-                    .fontSize(15)
-                    .fontWeight(item.datePart === this.selectedDate ?
-                      FontWeight.Bold : FontWeight.Medium)
-                    .fontColor(item.datePart === this.selectedDate ?
-                      $r('app.color.accent_orange') : $r('app.color.text_primary'))
-                    .layoutWeight(1)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis });
-                  Text(this.daySummary(item))
-                    .fontSize(12)
-                    .fontColor($r('app.color.text_secondary'))
-                    .maxLines(1);
-                }
-                .width('100%')
-                .height(48)
-                .padding({ left: 16, right: 16 })
-                .alignItems(VerticalAlign.Center)
-                .backgroundColor(item.datePart === this.selectedDate ?
-                  $r('app.color.surface_secondary') : Color.Transparent)
-                .onClick(() => {
-                  if (!this.claimAction()) {
-                    return;
-                  }
-                  this.onClosed?.();
-                  this.onPick?.(item.datePart);
-                  this.controller.close();
-                });
-              }, (item: RecordDayItem): string =>
-                item.datePart + '#' + item.count + '#' + item.income + '#' + item.expense +
-                '#' + (item.datePart === this.selectedDate ? '1' : '0'));
-          }
-          .width('100%')
-        }
-        .scrollable(ScrollDirection.Vertical)
-        .width('100%')
-        .height(240)
-        .margin({ bottom: 8 });
+        this.calendarView();
       }
 
       // 回到今天：恢复初始状态（清筛选/搜索/日期锚点，结余框回当前月，列表回顶）

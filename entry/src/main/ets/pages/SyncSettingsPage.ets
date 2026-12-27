@@ -1,4 +1,5 @@
 import { router, promptAction } from '@kit.ArkUI';
+import { DateUtil } from '../utils/DateUtil';
 import { common } from '@kit.AbilityKit';
 import { RecordDatabase } from '../database/RecordDatabase';
 import { SyncConfig, ServerEntry } from '../common/SyncConfig';
@@ -190,7 +191,7 @@ struct SyncSettingsPage {
     }
     if (lastAt > 0) {
       const d: Date = new Date(lastAt);
-      const t: string = `${d.getMonth() + 1}-${d.getDate()} ` +
+      const t: string = `${d.getMonth() + 1}-${d.getDate()} ${DateUtil.weekdayLabel(d)} ` +
         `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       this.statusText = `${t}  ${lastMsg}`;
     } else {

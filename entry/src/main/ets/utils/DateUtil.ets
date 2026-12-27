@@ -39,17 +39,47 @@ export class DateUtil {
     return dateStr.substring(0, 10);
   }
 
+  /** 星期几短文案：周日/周一…周六（v22 全 App 日期统一追加） */
+  static weekdayLabel(date: Date): string {
+    const names: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    return names[date.getDay()];
+  }
+
+  /** "YYYY-MM-DD" → 星期几文案；非法日期返回空串（不拼 NaN） */
+  static weekdayOfDatePart(datePart: string): string {
+    const parts: string[] = datePart.split('-');
+    if (parts.length !== 3) {
+      return '';
+    }
+    const y: number = parseInt(parts[0]);
+    const m: number = parseInt(parts[1]);
+    const d: number = parseInt(parts[2]);
+    if (Number.isNaN(y) || Number.isNaN(m) || Number.isNaN(d) ||
+      m < 1 || m > 12 || d < 1 || d > 31) {
+      return '';
+    }
+    const date: Date = new Date(y, m - 1, d);
+    // 回读校验挡掉 2 月 30 日这类自动进位
+    if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) {
+      return '';
+    }
+    return DateUtil.weekdayLabel(date);
+  }
+
   /**
-   * 判断日期字符串是今天/昨天/其他，返回显示文本
+   * 判断日期字符串是今天/昨天/其他，返回显示文本（v22 起统一带星期几）
+   * 今天 →「今天 周六」，昨天 →「昨天 周五」，其他 →「2026年12月27日 周六」
    * 支持 "YYYY-MM-DD HH:mm" 和 "YYYY-MM-DD" 格式
    */
   static formatDateDisplay(dateStr: string): string {
     const datePart: string = DateUtil.extractDatePart(dateStr);
+    const weekday: string = DateUtil.weekdayOfDatePart(datePart);
+    const suffix: string = weekday.length > 0 ? ` ${weekday}` : '';
     if (DateUtil.isToday(datePart)) {
-      return '今天';
+      return `今天${suffix}`;
     }
     if (DateUtil.isYesterday(datePart)) {
-      return '昨天';
+      return `昨天${suffix}`;
     }
     const parts: string[] = datePart.split('-');
     if (parts.length === 3) {
@@ -58,7 +88,7 @@ export class DateUtil {
       const d: number = parseInt(parts[2]);
       // 残缺/非法日期不拼出 "NaN年NaN月NaN日"，原样返回
       if (!Number.isNaN(y) && !Number.isNaN(m) && !Number.isNaN(d)) {
-        return `${y}年${m}月${d}日`;
+        return `${y}年${m}月${d}日${suffix}`;
       }
     }
     return dateStr;
@@ -70,7 +100,7 @@ export class DateUtil {
   static formatMonthDay(date: Date): string {
     const month: number = date.getMonth() + 1;
     const day: number = date.getDate();
-    return `${month}月${day}日`;
+    return `${month}月${day}日 ${DateUtil.weekdayLabel(date)}`;
   }
 
   /**
@@ -156,14 +186,14 @@ export class DateUtil {
   }
 
   /**
-   * 记账页日期栏显示：今天显示「今天 HH:mm」，否则「M月D日 HH:mm」
+   * 记账页日期栏显示：今天显示「今天 周X HH:mm」，否则「M月D日 周X HH:mm」
    */
   static formatDateTimeShort(date: Date): string {
     const hours: string = String(date.getHours()).padStart(2, '0');
     const minutes: string = String(date.getMinutes()).padStart(2, '0');
     const hm: string = `${hours}:${minutes}`;
     if (DateUtil.isToday(DateUtil.formatDate(date))) {
-      return `今天 ${hm}`;
+      return `今天 ${DateUtil.weekdayLabel(date)} ${hm}`;
     }
     return `${DateUtil.formatMonthDay(date)} ${hm}`;
   }

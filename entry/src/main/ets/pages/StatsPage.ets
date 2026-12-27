@@ -339,7 +339,8 @@ export struct StatsContent {
     }
     daySet.add(this.selectedDay);
     this.dayKeys = Array.from(daySet).sort().reverse();
-    this.dayLabels = this.dayKeys.map((d: string): string => `${parseInt(d)}日`);
+    this.dayLabels = this.dayKeys.map((d: string): string =>
+      `${parseInt(d)}日 ${DateUtil.weekdayOfDatePart(`${this.selectedYear}-${this.selectedMonth}-${d}`)}`);
 
     // 同步 Select 的按钮显示文字与展开高亮索引（$$ 双向绑定状态）
     const yi: number = this.yearIndex();
@@ -392,7 +393,7 @@ export struct StatsContent {
     if (parts.length === 2) {
       return `${parts[0]}年${parseInt(parts[1])}月`;
     }
-    return `${parts[0]}年${parseInt(parts[1])}月${parseInt(parts[2])}日`;
+    return `${parts[0]}年${parseInt(parts[1])}月${parseInt(parts[2])}日 ${DateUtil.weekdayOfDatePart(key)}`;
   }
 
   /** 初始化/刷新周期选择器（保留调用点） */
